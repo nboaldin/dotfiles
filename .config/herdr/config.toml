@@ -1,0 +1,101 @@
+onboarding = false
+
+# herdr config, modeled after ~/.tmux.conf
+
+[keys]
+# remap prefix from ctrl+b to ctrl+a
+prefix = "ctrl+a"
+
+# split panes using | and - (matches tmux `bind | split-window -h` / `bind - split-window -v`)
+# new panes already follow the current pane's cwd by default (terminal.new_cwd = "follow")
+split_vertical = "prefix+|"      # side-by-side, like tmux's -h split
+# split_horizontal already defaults to "prefix+minus", matching tmux's - split
+
+# switch panes using Alt-arrow without prefix, in addition to the default prefix+h/j/k/l
+focus_pane_left = ["prefix+h", "alt+left"]
+focus_pane_down = ["prefix+j", "alt+down"]
+focus_pane_up = ["prefix+k", "alt+up"]
+focus_pane_right = ["prefix+l", "alt+right"]
+
+# herdr's tab jumps are 1-based; move them to prefix+alt+N so prefix+0/1/2 can
+# be 0-based (see [[keys.command]] at the bottom, and hs() in .zsh/function.zsh)
+switch_tab = "prefix+alt+1..9"
+
+# detach like tmux: prefix+d (tmux default), plus herdr's own prefix+q
+detach = ["prefix+q", "prefix+d"]
+
+# navigate mode: j/k move between workspaces; pane up/down move to the arrow keys
+# (h/l still focus panes left/right)
+navigate_workspace_down = "j"
+navigate_workspace_up = "k"
+navigate_pane_down = "down"
+navigate_pane_up = "up"
+
+# goto: prefix+f as well as the default prefix+g
+goto = ["prefix+g", "prefix+f"]
+
+# cycle panes like tmux's prefix+o (prefix+tab still works). prefix+o was
+# open_notification_target by default, so that moves to prefix+shift+o.
+cycle_pane_next = ["prefix+o", "prefix+tab"]
+open_notification_target = "prefix+shift+o"
+
+# workspace_picker already defaults to prefix+w (herdr's workspace = tmux's session);
+# close_workspace already defaults to prefix+shift+d for closing one
+
+[terminal]
+# use $SHELL for new panes (same as tmux's `set -g default-command $SHELL`)
+default_shell = ""
+
+[ui]
+# Enable mouse mode (tmux 2.1 and above)
+mouse_capture = true
+show_agent_labels_on_pane_borders = true
+# No persistent sidebar; use prefix+w (workspace_picker) to jump around instead.
+# Takes effect on next full server restart, not just reload-config.
+
+# sidebar_start_collapsed = true
+# sidebar_collapsed_mode = "hidden"
+
+[ui.toast]
+delivery = "terminal"
+
+[theme]
+name = "terminal"
+auto_switch = false
+
+[experimental]
+switch_ascii_input_source_in_prefix = false
+pane_history = true
+
+[advanced]
+# match tmux's `set-option -g history-limit 50000`
+scrollback_lines = 50000
+
+[ui.sound]
+enabled = false
+
+# 0-based tab jumps: prefix+N focuses the tab at position N in the current workspace
+[[keys.command]]
+key = "prefix+0"
+type = "shell"
+command = "$HERDR_BIN_PATH tab focus $($HERDR_BIN_PATH tab list --workspace $HERDR_ACTIVE_WORKSPACE_ID | jq -r '.result.tabs[0].tab_id')"
+description = "tab 0"
+
+[[keys.command]]
+key = "prefix+1"
+type = "shell"
+command = "$HERDR_BIN_PATH tab focus $($HERDR_BIN_PATH tab list --workspace $HERDR_ACTIVE_WORKSPACE_ID | jq -r '.result.tabs[1].tab_id')"
+description = "tab 1"
+
+[[keys.command]]
+key = "prefix+2"
+type = "shell"
+command = "$HERDR_BIN_PATH tab focus $($HERDR_BIN_PATH tab list --workspace $HERDR_ACTIVE_WORKSPACE_ID | jq -r '.result.tabs[2].tab_id')"
+description = "tab 2"
+
+# swap the focused pane with its neighbor (tmux-style prefix+ctrl+o): tries right, falls back to left
+[[keys.command]]
+key = "prefix+ctrl+o"
+type = "shell"
+command = "[ \"$($HERDR_BIN_PATH pane swap --current --direction right | jq -r .result.swap.changed)\" = true ] || $HERDR_BIN_PATH pane swap --current --direction left"
+description = "swap pane"
