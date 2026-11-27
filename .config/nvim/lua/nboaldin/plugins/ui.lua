@@ -2,10 +2,16 @@ return {
     {
         "nvim-lualine/lualine.nvim",
         event = "VeryLazy",
-        opts = {
+        opts = function()
+            -- "auto" derives command mode from Identifier (bright cyan here); pin it to a
+            -- palette index instead. Numbers are used as cterm colors directly.
+            local theme = require("lualine.themes.auto")
+            theme.command.a.bg = 4
+            theme.command.b.fg = 4
+            return {
             options = {
                 icons_enabled = true,
-                theme = "auto",
+                theme = theme,
                 component_separators = { left = "", right = "" },
                 section_separators = { left = "", right = "" },
                 always_divide_middle = false,
@@ -37,7 +43,8 @@ return {
                 lualine_c = { "filename" },
                 lualine_x = { "location" },
             },
-        },
+            }
+        end,
     },
     {
         "folke/which-key.nvim",

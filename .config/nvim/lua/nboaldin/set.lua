@@ -16,7 +16,7 @@ local options = {
     splitbelow = true,                       -- force all horizontal splits to go below current window
     splitright = true,                       -- force all vertical splits to go to the right of current window
     swapfile = false,                        -- creates a swapfile
-    termguicolors = true,                    -- set term gui colors (most terminals support this)
+    termguicolors = false,                   -- use the terminal's 16-color palette instead of hex colors
     timeoutlen = 300,                        -- time to wait for a mapped sequence to complete (in milliseconds)
     undofile = true,                         -- enable persistent undo
     updatetime = 300,                        -- faster completion (4000ms default)
@@ -57,7 +57,7 @@ if vim.env.WAYLAND_DISPLAY and vim.fn.executable("wl-copy") == 1 and vim.fn.exec
 end
 
 
-vim.opt.fillchars.eob = " "
+vim.opt.fillchars:append({ eob = " " })
 vim.opt.shortmess:append("c")
 vim.opt.whichwrap:append("<,>,[,],h,l")
 vim.opt.iskeyword:append("-")
