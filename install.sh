@@ -28,8 +28,19 @@ STAMP=$(date +%Y%m%d%H%M%S)
 HOME_FILES=(.zshrc .zprofile .zsh .tmux.conf install.sh)
 
 # ~/.config dirs that applications also write into (node_modules, lockfiles, ...).
-# Link their files one by one instead of replacing the whole directory.
-PER_FILE_DIRS=(lazygit)
+# Link their files one by one instead of replacing the whole directory (herdr keeps its
+# socket, logs and session state in ~/.config/herdr).
+PER_FILE_DIRS=(lazygit herdr)
+
+# ~/.config dirs not linked per OS. On Linux (Omarchy) the terminal and its colors come from
+# Omarchy's theming, so leave its alacritty config alone and skip the unused ghostty one.
+SKIP_DARWIN=()
+SKIP_LINUX=(alacritty ghostty)
+case $OS in
+  Darwin) SKIP=("${SKIP_DARWIN[@]+"${SKIP_DARWIN[@]}"}") ;;
+  Linux)  SKIP=("${SKIP_LINUX[@]}") ;;
+  *)      SKIP=() ;;
+esac
 
 linked=0 ok=0 skipped=0
 
@@ -95,6 +106,10 @@ done
 for src in "$REPO"/.config/*; do
   [ -e "$src" ] || continue
   name=$(basename "$src")
+  if in_list "$name" "${SKIP[@]+"${SKIP[@]}"}"; then
+    say skip "$HOME/.config/$name (not linked on $OS)"
+    continue
+  fi
   if in_list "$name" "${PER_FILE_DIRS[@]}" && [ -d "$src" ]; then
     for file in "$src"/*; do
       [ -e "$file" ] || continue
@@ -112,7 +127,7 @@ case $OS in
   Linux)  ALAC=linux.toml ;;
   *)      ALAC= ;;
 esac
-if [ -n "$ALAC" ] && [ -f "$REPO/.config/alacritty/$ALAC" ]; then
+if [ -n "$ALAC" ] && ! in_list alacritty "${SKIP[@]+"${SKIP[@]}"}" && [ -f "$REPO/.config/alacritty/$ALAC" ]; then
   link "$REPO/.config/alacritty/$ALAC" "$REPO/.config/alacritty/local.toml"
 fi
 
