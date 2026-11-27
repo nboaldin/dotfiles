@@ -1,0 +1,21 @@
+# Ghostty config, translated from .config/alacritty. install.sh links this dir to
+# ~/.config/ghostty. macOS-only for now (macos-* keys are ignored elsewhere).
+#
+
+theme = Candy Corn
+
+# Font
+font-family = Maple Mono NF
+font-style = Thin
+font-style-bold = Bold
+font-size = 14
+adjust-cell-width = 1
+adjust-cell-height = 1
+
+# Window: no titlebar buttons, start fullscreen
+macos-titlebar-style = hidden
+fullscreen = true
+
+# Option acts as Alt (needed for herdr's alt+arrow pane bindings)
+macos-option-as-alt = true
+
