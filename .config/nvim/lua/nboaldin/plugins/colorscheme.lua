@@ -40,7 +40,7 @@ return {
 			hl("StatusLineNC", { ctermbg = none, ctermfg = 8 })
 			hl("WinSeparator", { ctermfg = 8 })
 			hl("Directory", { ctermfg = 5 }) -- mini.files dirs link to this; normal blue, not bright cyan
-			hl("ColorColumn", { ctermbg = 236 }) -- 256-color grayscale ramp, a hair above the background
+			hl("ColorColumn", { ctermbg = 8 }) -- ANSI grey, follows the terminal palette (no fixed 256-color index)
 		end,
 	},
 }
