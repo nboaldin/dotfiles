@@ -25,10 +25,10 @@ if [[ -r $GCLOUD_SDK/path.zsh.inc ]]; then
   zsh-defer source $GCLOUD_SDK/completion.zsh.inc
 fi
 
-# node, installed by mise (~/.config/mise/config.toml). Put on PATH directly:
-# `mise activate` costs ~280ms per launch on this machine (the mise binary itself
-# is slow to start), and it would run on every prompt.
-path=(~/.local/share/mise/installs/node/24/bin $path)
+# mise-managed tools (node, yarn, ...) via shims. Shims pick the version for the
+# current directory (.tool-versions / .nvmrc) without `mise activate`, which costs
+# ~280ms per launch on this machine. Run `mise reshim` after installing a new tool.
+path=(~/.local/share/mise/shims $path)
 
 source ~/.zsh/alias.zsh
 source ~/.zsh/function.zsh
