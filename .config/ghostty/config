@@ -2,7 +2,7 @@
 # ~/.config/ghostty. macOS-only for now (macos-* keys are ignored elsewhere).
 #
 
-theme = Candy Corn
+theme = Miasma
 
 # Font
 font-family = Maple Mono NF
