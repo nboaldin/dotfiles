@@ -10,6 +10,9 @@ if [[ -d /opt/homebrew ]]; then
   export INFOPATH="/opt/homebrew/share/info:${INFOPATH:-}"
 fi
 
+# user scripts and tools (installed by install.sh)
+path=(~/.local/bin $path)
+
 # asdf
 export PATH="${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"
 

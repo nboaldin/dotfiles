@@ -131,6 +131,28 @@ if [ -n "$ALAC" ] && ! in_list alacritty "${SKIP[@]+"${SKIP[@]}"}" && [ -f "$REP
   link "$REPO/.config/alacritty/$ALAC" "$REPO/.config/alacritty/local.toml"
 fi
 
+# Go tools in tools/ are built into ~/.local/bin (needs `go`). Rebuild when the binary is
+# missing, is still the old bin/theme symlink, or is older than any of its sources.
+THEME_SRC="$REPO/tools/theme"
+THEME_BIN="$HOME/.local/bin/theme"
+if [ -d "$THEME_SRC" ] && command -v go >/dev/null 2>&1; then
+  if [ -L "$THEME_BIN" ] || [ ! -e "$THEME_BIN" ] ||
+     [ -n "$(find "$THEME_SRC" \( -name '*.go' -o -name go.mod \) -newer "$THEME_BIN" -print -quit)" ]; then
+    say build "$THEME_BIN (go build tools/theme)"
+    if [ $DRY -eq 0 ]; then
+      mkdir -p "$(dirname "$THEME_BIN")"
+      if (cd "$THEME_SRC" && go build -o "$THEME_BIN.tmp.$$" .); then
+        mv -f "$THEME_BIN.tmp.$$" "$THEME_BIN"
+      else
+        rm -f "$THEME_BIN.tmp.$$"
+        say FAIL "go build tools/theme"
+      fi
+    fi
+  else
+    say ok "$THEME_BIN"
+  fi
+fi
+
 echo
 echo "linked $linked, already ok $ok, skipped $skipped"
 # Conflicts are reported, not fatal: re-running never changes anything it already did.

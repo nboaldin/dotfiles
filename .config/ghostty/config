@@ -2,7 +2,9 @@
 # ~/.config/ghostty. macOS-only for now (macos-* keys are ignored elsewhere).
 #
 
-theme = Miasma
+theme = Patina
+# Active theme override written by `theme` (gitignored).
+config-file = ?theme
 
 # Font
 font-family = Maple Mono NF
@@ -19,3 +21,11 @@ fullscreen = true
 # Option acts as Alt (needed for herdr's alt+arrow pane bindings)
 macos-option-as-alt = true
 
+# Quick terminal (dropdown from top, toggled globally with Option+` or Option+~)
+keybind = global:opt+grave_accent=toggle_quick_terminal
+keybind = global:opt+shift+grave_accent=toggle_quick_terminal
+quick-terminal-position = top
+quick-terminal-size = 45%,60%
+quick-terminal-animation-duration = 0.15
+quick-terminal-autohide = true
+quick-terminal-space-behavior = move
