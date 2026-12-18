@@ -11,3 +11,4 @@ nvim/plugin/
 .zsh/local.zsh
 .config/alacritty/local.toml
 .config/ghostty/theme
+.config/ghostty/font

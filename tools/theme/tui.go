@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -54,6 +55,10 @@ const (
 	kClearLine
 	kDelWord
 	kRandom
+	kLeft
+	kRight
+	kSwitchFont
+	kSwitchTheme
 )
 
 type key struct {
@@ -89,6 +94,10 @@ func parseKeys(b []byte) []key {
 					ks = append(ks, key{kind: kUp})
 				case 'B':
 					ks = append(ks, key{kind: kDown})
+				case 'C':
+					ks = append(ks, key{kind: kRight})
+				case 'D':
+					ks = append(ks, key{kind: kLeft})
 				case 'H':
 					ks = append(ks, key{kind: kHome})
 				case 'F':
@@ -115,6 +124,10 @@ func parseKeys(b []byte) []key {
 					ks = append(ks, key{kind: kUp})
 				case 'B':
 					ks = append(ks, key{kind: kDown})
+				case 'C':
+					ks = append(ks, key{kind: kRight})
+				case 'D':
+					ks = append(ks, key{kind: kLeft})
 				case 'H':
 					ks = append(ks, key{kind: kHome})
 				case 'F':
@@ -144,6 +157,12 @@ func parseKeys(b []byte) []key {
 			i++
 		case c == 0x12:
 			ks = append(ks, key{kind: kRandom})
+			i++
+		case c == 0x06:
+			ks = append(ks, key{kind: kSwitchFont})
+			i++
+		case c == 0x14:
+			ks = append(ks, key{kind: kSwitchTheme})
 			i++
 		case c == 0x15:
 			ks = append(ks, key{kind: kClearLine})
@@ -246,6 +265,7 @@ const (
 	actNone action = iota
 	actAccept
 	actCancel
+	actSwitch // leave this picker for the other one
 )
 
 func (p *picker) handle(k key) action {
@@ -298,6 +318,8 @@ func (p *picker) handle(k key) action {
 		if p.selected() != nil {
 			return actAccept
 		}
+	case kSwitchFont:
+		return actSwitch
 	case kEsc, kCancel:
 		return actCancel
 	}
@@ -521,7 +543,11 @@ func (p *picker) leftPane(w int) []string {
 	}
 
 	l = newLine(cw, "")
-	l.add("\033[2m", "Tab: filter  ^R: random  Enter: apply  Esc: cancel")
+	hint := "Tab: filter  ^R: rand  ^F: font  Enter: apply"
+	if cw < len(hint) {
+		hint = "Tab: filter  ^R: rand  ^F: font"
+	}
+	l.add("\033[2m", hint)
 	out = append(out, pad(l))
 	return out[:p.rows]
 }
@@ -551,17 +577,45 @@ func (p *picker) frame() []byte {
 	return buf.Bytes()
 }
 
-// runTUI runs the picker. It returns the chosen theme, or nil if cancelled. Only this loop
-// writes to stdout, one buffered write per frame.
-func runTUI(all []*Theme, filter colorFilter, current string) (chosen *Theme, err error) {
+var (
+	keyOnce sync.Once
+	keyCh   chan []key
+)
+
+// stdinKeys returns the process-wide key channel. The reader goroutine is started once so a
+// picker that exits never leaves a stale reader behind to swallow the next picker's keys.
+func stdinKeys() chan []key {
+	keyOnce.Do(func() {
+		keyCh = make(chan []key, 64)
+		go func() {
+			buf := make([]byte, 32)
+			for {
+				n, err := os.Stdin.Read(buf)
+				if err != nil || n == 0 {
+					keyCh <- []key{{kind: kCancel}}
+					return
+				}
+				if ks := parseKeys(buf[:n]); len(ks) > 0 {
+					keyCh <- ks
+				}
+			}
+		}()
+	})
+	return keyCh
+}
+
+// runTUI runs the picker. It returns the chosen theme, or nil if cancelled. If the user
+// pressed Ctrl+F it restores any live preview and returns (nil, true, nil) so the caller can
+// open the font picker. Only this loop writes to stdout, one buffered write per frame.
+func runTUI(all []*Theme, filter colorFilter, current string) (chosen *Theme, switchToFont bool, err error) {
 	fd := int(os.Stdin.Fd())
 	cols, rows, err := GetSize(int(os.Stdout.Fd()))
 	if err != nil || cols == 0 || rows == 0 {
-		return nil, errors.New("the interactive picker needs a terminal")
+		return nil, false, errors.New("the interactive picker needs a terminal")
 	}
 	state, err := MakeRaw(fd)
 	if err != nil {
-		return nil, errors.New("the interactive picker needs a terminal")
+		return nil, false, errors.New("the interactive picker needs a terminal")
 	}
 
 	orig := resolveTheme(all, current)
@@ -583,24 +637,13 @@ func runTUI(all []*Theme, filter colorFilter, current string) (chosen *Theme, er
 		}
 	}
 
-	keyCh := make(chan []key, 64)
-	go func() {
-		buf := make([]byte, 32)
-		for {
-			n, err := os.Stdin.Read(buf)
-			if err != nil || n == 0 {
-				keyCh <- []key{{kind: kCancel}}
-				return
-			}
-			if ks := parseKeys(buf[:n]); len(ks) > 0 {
-				keyCh <- ks
-			}
-		}
-	}()
+	keyCh := stdinKeys()
 	winchCh := make(chan os.Signal, 1)
 	signal.Notify(winchCh, syscall.SIGWINCH)
 	termCh := make(chan os.Signal, 1)
 	signal.Notify(termCh, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(winchCh)
+	defer signal.Stop(termCh)
 
 	const debounce = 90 * time.Millisecond
 	timer := time.NewTimer(debounce)
@@ -660,13 +703,424 @@ func runTUI(all []*Theme, filter colorFilter, current string) (chosen *Theme, er
 		}
 		switch act {
 		case actAccept:
-			return p.selected(), nil
+			return p.selected(), false, nil
 		case actCancel:
 			cancel()
-			return nil, nil
+			return nil, false, nil
+		case actSwitch:
+			cancel()
+			return nil, true, nil
 		}
 		if cur := p.selected(); cur != last {
 			last = cur
+			rearm()
+		}
+	}
+}
+
+// ---- font picker ----
+
+const (
+	minFontSize = 8
+	maxFontSize = 36
+)
+
+type fontPicker struct {
+	all       []FontFamily
+	filtered  []*FontFamily
+	query     string
+	sel, top  int
+	current   string
+	style     string // active style for the selected family
+	preferred string // style to carry across family changes
+	size      int
+	cols      int
+	rows      int
+}
+
+func (p *fontPicker) selected() *FontFamily {
+	if p.sel < 0 || p.sel >= len(p.filtered) {
+		return nil
+	}
+	return p.filtered[p.sel]
+}
+
+func (p *fontPicker) config() FontConfig {
+	f := p.selected()
+	if f == nil {
+		return FontConfig{}
+	}
+	return FontConfig{Family: f.Name, Style: p.style, Size: p.size}
+}
+
+func (p *fontPicker) refilter() {
+	keep := p.selected()
+	type scored struct {
+		f     *FontFamily
+		score int
+	}
+	var list []scored
+	for i := range p.all {
+		if ok, s := fuzzyMatch(p.query, p.all[i].Name); ok {
+			list = append(list, scored{&p.all[i], s})
+		}
+	}
+	if p.query != "" {
+		sort.SliceStable(list, func(i, j int) bool { return list[i].score > list[j].score })
+	}
+	p.filtered = p.filtered[:0]
+	for _, s := range list {
+		p.filtered = append(p.filtered, s.f)
+	}
+	p.sel = 0
+	if keep != nil && p.query == "" {
+		for i, f := range p.filtered {
+			if f == keep {
+				p.sel = i
+				break
+			}
+		}
+	}
+	p.top = 0
+	p.syncStyle(keep)
+}
+
+// syncStyle re-picks the active style when the selected family has changed.
+func (p *fontPicker) syncStyle(prev *FontFamily) {
+	if f := p.selected(); f != nil && f != prev {
+		p.style = pickStyle(f, p.preferred)
+	}
+}
+
+func (p *fontPicker) listHeight() int { return max(p.rows-3, 1) }
+
+func (p *fontPicker) move(to int) {
+	if len(p.filtered) == 0 {
+		return
+	}
+	prev := p.selected()
+	p.sel = min(max(to, 0), len(p.filtered)-1)
+	p.syncStyle(prev)
+}
+
+func (p *fontPicker) fixScroll() {
+	h := p.listHeight()
+	if p.sel < p.top {
+		p.top = p.sel
+	}
+	if p.sel >= p.top+h {
+		p.top = p.sel - h + 1
+	}
+	p.top = max(min(p.top, len(p.filtered)-h), 0)
+}
+
+func (p *fontPicker) handle(k key) action {
+	switch k.kind {
+	case kRune:
+		p.query += string(k.r)
+		p.refilter()
+	case kBackspace:
+		if p.query != "" {
+			_, n := utf8.DecodeLastRuneInString(p.query)
+			p.query = p.query[:len(p.query)-n]
+			p.refilter()
+		}
+	case kClearLine:
+		if p.query != "" {
+			p.query = ""
+			p.refilter()
+		}
+	case kDelWord:
+		q := strings.TrimRight(p.query, " ")
+		if i := strings.LastIndexByte(q, ' '); i >= 0 {
+			q = q[:i+1]
+		} else {
+			q = ""
+		}
+		if q != p.query {
+			p.query = q
+			p.refilter()
+		}
+	case kUp:
+		p.move(p.sel - 1)
+	case kDown:
+		p.move(p.sel + 1)
+	case kPgUp:
+		p.move(p.sel - p.listHeight())
+	case kPgDn:
+		p.move(p.sel + p.listHeight())
+	case kHome:
+		p.move(0)
+	case kEnd:
+		p.move(len(p.filtered) - 1)
+	case kTab:
+		if f := p.selected(); f != nil && len(f.Styles) > 0 {
+			idx := 0
+			for i, s := range f.Styles {
+				if s == p.style {
+					idx = i
+				}
+			}
+			p.style = f.Styles[(idx+1)%len(f.Styles)]
+			p.preferred = p.style
+		}
+	case kLeft:
+		p.size = max(p.size-1, minFontSize)
+	case kRight:
+		p.size = min(p.size+1, maxFontSize)
+	case kEnter:
+		if p.selected() != nil {
+			return actAccept
+		}
+	case kSwitchTheme:
+		return actSwitch
+	case kEsc, kCancel:
+		return actCancel
+	}
+	return actNone
+}
+
+func (p *fontPicker) leftPane(w int) []string {
+	cw := max(w-1, 1)
+	out := make([]string, 0, p.rows)
+	pad := func(l *lineBuf) string { return l.String() + " " }
+
+	l := newLine(cw, "")
+	count := fmt.Sprintf("%d/%d", len(p.filtered), len(p.all))
+	l.add("\033[1m", "Font")
+	l.add("", strings.Repeat(" ", max(cw-len("Font")-len(count), 1)))
+	l.add("\033[2m", count)
+	out = append(out, pad(l))
+
+	l = newLine(cw, "")
+	l.add("\033[1m", "> ")
+	l.add("", p.query)
+	l.add("\033[7m", " ")
+	out = append(out, pad(l))
+
+	h := p.listHeight()
+	for i := 0; i < h; i++ {
+		idx := p.top + i
+		if idx >= len(p.filtered) {
+			out = append(out, pad(newLine(cw, "")))
+			continue
+		}
+		f := p.filtered[idx]
+		base := ""
+		if idx == p.sel {
+			base = "\033[7m"
+		}
+		l = newLine(cw, base)
+		mark := " "
+		if f.Name == p.current {
+			mark = "*"
+		}
+		l.add("", mark+" "+f.Name)
+		out = append(out, pad(l))
+	}
+
+	l = newLine(cw, "")
+	hint := "Tab: style  \u2190/\u2192: size  ^T: theme  Enter: apply"
+	if cw < len([]rune(hint)) {
+		hint = "Tab: style  \u2190/\u2192: size  ^T: theme"
+	}
+	l.add("\033[2m", hint)
+	out = append(out, pad(l))
+	return out[:p.rows]
+}
+
+// renderFontPreview renders the right pane: family, active style and size, available styles,
+// and a typography specimen. Every row is exactly w visible columns; there are exactly h rows.
+func renderFontPreview(f *FontFamily, style string, size int, w, h int) []string {
+	var lines []string
+	add := func(l *lineBuf) { lines = append(lines, l.String()) }
+	line := func() *lineBuf { l := newLine(w, ""); l.add("", "  "); return l }
+	if f != nil {
+		l := line()
+		l.add("\033[1m", f.Name)
+		add(l)
+		l = line()
+		l.add("\033[2m", fmt.Sprintf("%s \u00b7 %dpt", style, size))
+		add(l)
+		l = line()
+		l.add("\033[2m", "Styles: ")
+		for _, s := range f.Styles {
+			if s == style {
+				l.add("\033[7m", " "+s+" ")
+			} else {
+				l.add("", " "+s+" ")
+			}
+		}
+		add(l)
+		add(line())
+		for _, sp := range []struct{ sty, text string }{
+			{"", "Regular      The quick brown fox jumps over the lazy dog"},
+			{"\033[1m", "Bold         The quick brown fox jumps over the lazy dog"},
+			{"\033[3m", "Italic       The quick brown fox jumps over the lazy dog"},
+			{"\033[1;3m", "Bold Italic  The quick brown fox jumps over the lazy dog"},
+		} {
+			l = line()
+			l.add(sp.sty, sp.text)
+			add(l)
+		}
+		add(line())
+		l = line()
+		l.add("\033[2m", "Ambiguous")
+		add(l)
+		l = line()
+		l.add("", "0O o1lI | !i {} [] () <>")
+		add(l)
+		add(line())
+		l = line()
+		l.add("\033[2m", "Ligatures")
+		add(l)
+		l = line()
+		l.add("", "-> => != == === <= >= := :: |> && || ...")
+		add(l)
+		add(line())
+		for _, c := range []string{
+			"func load(path string) (*Config, error) {",
+			"    raw, err := os.ReadFile(path)",
+			"    if err != nil || len(raw) == 0 {",
+			"        return nil, fmt.Errorf(\"load %q: %w\", path, err)",
+			"    }",
+			"    return parse(raw), nil // 0x1F != 31?",
+			"}",
+		} {
+			l = line()
+			l.add("", c)
+			add(l)
+		}
+	}
+	for len(lines) < h {
+		add(newLine(w, ""))
+	}
+	return lines[:h]
+}
+
+func (p *fontPicker) frame() []byte {
+	p.fixScroll()
+	lw := min(max(p.cols*40/100, 28), p.cols)
+	rw := p.cols - lw
+	left := p.leftPane(lw)
+	var right []string
+	if rw > 0 {
+		right = renderFontPreview(p.selected(), p.style, p.size, rw, p.rows)
+	}
+	var buf bytes.Buffer
+	buf.WriteString("\033[H")
+	for i := 0; i < p.rows; i++ {
+		if i > 0 {
+			buf.WriteString("\r\n")
+		}
+		buf.WriteString(left[i])
+		if right != nil {
+			buf.WriteString(right[i])
+		}
+	}
+	return buf.Bytes()
+}
+
+// runFontTUI runs the font picker. It returns the chosen font, or nil if cancelled. Ctrl+T
+// returns (nil, true, nil) so the caller can open the theme picker. onPreview is called
+// (debounced) whenever the family, style or size changes; the caller restores the original
+// font on cancel or switch.
+func runFontTUI(all []FontFamily, cur FontConfig, onPreview func(FontConfig)) (chosen *FontConfig, switchToTheme bool, err error) {
+	fd := int(os.Stdin.Fd())
+	cols, rows, err := GetSize(int(os.Stdout.Fd()))
+	if err != nil || cols == 0 || rows == 0 {
+		return nil, false, errors.New("the interactive picker needs a terminal")
+	}
+	state, err := MakeRaw(fd)
+	if err != nil {
+		return nil, false, errors.New("the interactive picker needs a terminal")
+	}
+	os.Stdout.WriteString("\033[?1049h\033[?25l")
+	defer func() {
+		os.Stdout.WriteString("\033[?25h\033[?1049l")
+		Restore(fd, state)
+	}()
+
+	size := min(max(cur.Size, minFontSize), maxFontSize)
+	p := &fontPicker{all: all, current: cur.Family, preferred: cur.Style, size: size, cols: cols, rows: rows}
+	p.refilter()
+	if f := resolveFont(all, cur.Family); f != nil {
+		for i, g := range p.filtered {
+			if g.Name == f.Name {
+				p.sel = i
+				break
+			}
+		}
+		p.style = pickStyle(f, cur.Style)
+	}
+
+	keyCh := stdinKeys()
+	winchCh := make(chan os.Signal, 1)
+	signal.Notify(winchCh, syscall.SIGWINCH)
+	termCh := make(chan os.Signal, 1)
+	signal.Notify(termCh, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(winchCh)
+	defer signal.Stop(termCh)
+
+	const debounce = 150 * time.Millisecond
+	timer := time.NewTimer(debounce)
+	armed := true
+	disarm := func() {
+		if armed && !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		armed = false
+	}
+	rearm := func() { disarm(); timer.Reset(debounce); armed = true }
+	disarm()
+
+	last := p.config()
+	for {
+		os.Stdout.Write(p.frame())
+		var act action
+		select {
+		case ks := <-keyCh:
+			batch := ks
+		drain:
+			for {
+				select {
+				case more := <-keyCh:
+					batch = append(batch, more...)
+				default:
+					break drain
+				}
+			}
+			for _, k := range batch {
+				if act = p.handle(k); act != actNone {
+					break
+				}
+			}
+		case <-winchCh:
+			if c, r, err := GetSize(int(os.Stdout.Fd())); err == nil && c > 0 && r > 0 {
+				p.cols, p.rows = c, r
+			}
+		case <-termCh:
+			act = actCancel
+		case <-timer.C:
+			armed = false
+			if fc := p.config(); fc.Family != "" && onPreview != nil {
+				onPreview(fc)
+			}
+		}
+		switch act {
+		case actAccept:
+			fc := p.config()
+			return &fc, false, nil
+		case actCancel:
+			return nil, false, nil
+		case actSwitch:
+			return nil, true, nil
+		}
+		if fc := p.config(); fc != last {
+			last = fc
 			rearm()
 		}
 	}
